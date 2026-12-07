@@ -41,7 +41,7 @@ o() { oci --region "$REGIAO" "$@"; }
 passo "Preparando a chave SSH"
 mkdir -p "$HOME/.ssh"
 if [[ ! -f "$CHAVE" ]]; then
-  ssh-keygen -t ed25519 -N "" -f "$CHAVE" -C minecraft >/dev/null
+  ssh-keygen -t rsa -b 4096 -N "" -f "$CHAVE" -C minecraft >/dev/null
   echo "    chave nova criada em $CHAVE"
 else
   echo "    usando a chave que já existe em $CHAVE"
