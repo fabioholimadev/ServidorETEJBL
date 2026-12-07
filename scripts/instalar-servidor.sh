@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Instala um servidor de Minecraft (Paper + Geyser + Floodgate) numa VM Ubuntu da Oracle Cloud (ARM ou x86).
-# Jogadores Bedrock (celular, Windows, console) entram pela porta UDP 19132 e jogadores Java pela TCP 25565.
+# Feito para jogar só no Bedrock (celular, Windows, console), pela porta UDP 19132. Ninguém precisa ter o Java:
+# o Paper só roda por dentro, porque o servidor oficial do Bedrock não tem versão para ARM.
 # - Instala Java 25, tmux, jq e cron
 # - Baixa a versão estável mais recente do Paper, do Geyser e do Floodgate
 # - Cria o serviço systemd "minecraft" (liga no boot e reinicia sozinho se cair)
@@ -12,7 +13,8 @@
 # Variáveis opcionais:
 #   MEMORIA=8G          RAM do Minecraft (padrão 8G, bom para VM de 12 GB)
 #   VERSAO=1.21.11      versão do Minecraft (padrão: a mais nova com build estável)
-#   PORTA=25565         porta do servidor Java (TCP)
+#   PORTA=25565         porta interna do Paper (TCP)
+#   ABRIR_JAVA=sim      também deixa jogadores Java entrarem (abre a porta TCP no firewall)
 #   PORTA_BEDROCK=19132 porta dos jogadores Bedrock (UDP)
 #   ACEITO_EULA=sim     pula a pergunta da EULA da Mojang
 set -euo pipefail
@@ -136,7 +138,7 @@ EOF
 systemctl daemon-reload
 systemctl enable minecraft
 
-echo "==> Abrindo as portas $PORTA/tcp e $PORTA_BEDROCK/udp no iptables"
+echo "==> Abrindo a porta $PORTA_BEDROCK/udp (Bedrock) no iptables"
 abrir_porta() { # $1 = tcp|udp, $2 = porta
   if ! iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null; then
     local pos
@@ -148,8 +150,8 @@ abrir_porta() { # $1 = tcp|udp, $2 = porta
     fi
   fi
 }
-abrir_porta tcp "$PORTA"
 abrir_porta udp "$PORTA_BEDROCK"
+[[ "${ABRIR_JAVA:-}" == "sim" ]] && abrir_porta tcp "$PORTA"
 netfilter-persistent save
 
 echo "==> Instalando o comando 'mc' e o backup diário"
@@ -169,14 +171,12 @@ cat <<EOF
 Pronto! Paper $VERSAO instalado em $SERVIDOR com $MEMORIA de RAM.
 O primeiro início gera o mundo e leva 1 a 3 minutos.
 
-  Bedrock (celular/PC/console): servidor $IP  porta $PORTA_BEDROCK
-  Java:                         $IP:$PORTA
+  Endereço para os amigos (Bedrock): servidor $IP  porta $PORTA_BEDROCK
   Ver o console:           mc console   (para sair sem desligar: Ctrl+B e depois D)
-  Liberar amigo Bedrock:   mc cmd "fwhitelist add GamertagDoAmigo"
-  Liberar amigo Java:      mc cmd "whitelist add NomeDoAmigo"
+  Liberar um amigo:        mc cmd "fwhitelist add GamertagDoAmigo"
   Atualizar Geyser agora:  mc atualizar   (automático toda segunda às 05:30)
   Status / logs:           mc status   |   mc logs
   Backup agora:            sudo mc-backup   (automático todo dia às 05:00)
 
-Lembre de liberar também na Security List do painel da Oracle: $PORTA_BEDROCK UDP (Bedrock) e $PORTA TCP (Java).
+Lembre de liberar também a porta $PORTA_BEDROCK UDP na Security List do painel da Oracle.
 EOF
