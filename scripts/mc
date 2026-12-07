@@ -13,15 +13,17 @@ case "${1:-}" in
   stop)     sudo systemctl stop minecraft ;;
   restart)  sudo systemctl restart minecraft ;;
   backup)   sudo /usr/local/bin/mc-backup ;;
+  atualizar) sudo /usr/local/bin/mc-atualizar-plugins ;;
   *)
     cat <<EOF
 Uso: mc <comando>
   console        abre o console do servidor (sair: Ctrl+B e depois D)
-  cmd "texto"    envia um comando ao servidor, ex: mc cmd "op Fulano"
+  cmd "texto"    envia um comando ao servidor, ex: mc cmd "fwhitelist add Gamertag"
   status         mostra se o servidor está rodando
   logs [linhas]  acompanha o log (sair: Ctrl+C)
   start | stop | restart
   backup         faz um backup agora
+  atualizar      baixa o Geyser e o Floodgate mais novos e reinicia o servidor
 EOF
     ;;
 esac

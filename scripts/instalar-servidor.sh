@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Instala um servidor de Minecraft Java (Paper) numa VM Ubuntu da Oracle Cloud (ARM ou x86).
+# Instala um servidor de Minecraft (Paper + Geyser + Floodgate) numa VM Ubuntu da Oracle Cloud (ARM ou x86).
+# Jogadores Bedrock (celular, Windows, console) entram pela porta UDP 19132 e jogadores Java pela TCP 25565.
 # - Instala Java 25, tmux, jq e cron
-# - Baixa a versão estável mais recente do Paper
+# - Baixa a versão estável mais recente do Paper, do Geyser e do Floodgate
 # - Cria o serviço systemd "minecraft" (liga no boot e reinicia sozinho se cair)
 # - Abre a porta 25565 no iptables do Ubuntu
 # - Instala o comando "mc" e o backup diário
@@ -11,13 +12,15 @@
 # Variáveis opcionais:
 #   MEMORIA=8G          RAM do Minecraft (padrão 8G, bom para VM de 12 GB)
 #   VERSAO=1.21.11      versão do Minecraft (padrão: a mais nova com build estável)
-#   PORTA=25565         porta do servidor
+#   PORTA=25565         porta do servidor Java (TCP)
+#   PORTA_BEDROCK=19132 porta dos jogadores Bedrock (UDP)
 #   ACEITO_EULA=sim     pula a pergunta da EULA da Mojang
 set -euo pipefail
 
 MEMORIA="${MEMORIA:-8G}"
 VERSAO="${VERSAO:-}"
 PORTA="${PORTA:-25565}"
+PORTA_BEDROCK="${PORTA_BEDROCK:-19132}"
 USUARIO="minecraft"
 PASTA="/opt/minecraft"
 SERVIDOR="$PASTA/servidor"
@@ -64,6 +67,10 @@ if [[ -z "$URL" ]]; then
 fi
 echo "    Paper $VERSAO"
 curl -fL -H "User-Agent: $USER_AGENT" -o "$SERVIDOR/paper.jar" "$URL"
+
+echo "==> Baixando Geyser e Floodgate (para jogadores Bedrock)"
+install -m 755 "$DIR_SCRIPT/atualizar-plugins.sh" /usr/local/bin/mc-atualizar-plugins
+SEM_REINICIO=1 /usr/local/bin/mc-atualizar-plugins
 
 echo "==> EULA da Mojang"
 if [[ "${ACEITO_EULA:-}" != "sim" ]]; then
@@ -129,22 +136,29 @@ EOF
 systemctl daemon-reload
 systemctl enable minecraft
 
-echo "==> Abrindo a porta $PORTA no iptables"
-if ! iptables -C INPUT -p tcp --dport "$PORTA" -m state --state NEW -j ACCEPT 2>/dev/null; then
-  POS="$(iptables -L INPUT --line-numbers -n | awk '/REJECT/ {print $1; exit}')"
-  if [[ -n "$POS" ]]; then
-    iptables -I INPUT "$POS" -p tcp --dport "$PORTA" -m state --state NEW -j ACCEPT
-  else
-    iptables -A INPUT -p tcp --dport "$PORTA" -m state --state NEW -j ACCEPT
+echo "==> Abrindo as portas $PORTA/tcp e $PORTA_BEDROCK/udp no iptables"
+abrir_porta() { # $1 = tcp|udp, $2 = porta
+  if ! iptables -C INPUT -p "$1" --dport "$2" -j ACCEPT 2>/dev/null; then
+    local pos
+    pos="$(iptables -L INPUT --line-numbers -n | awk '/REJECT/ {print $1; exit}')"
+    if [[ -n "$pos" ]]; then
+      iptables -I INPUT "$pos" -p "$1" --dport "$2" -j ACCEPT
+    else
+      iptables -A INPUT -p "$1" --dport "$2" -j ACCEPT
+    fi
   fi
-  netfilter-persistent save
-fi
+}
+abrir_porta tcp "$PORTA"
+abrir_porta udp "$PORTA_BEDROCK"
+netfilter-persistent save
 
 echo "==> Instalando o comando 'mc' e o backup diário"
 install -m 755 "$DIR_SCRIPT/mc" /usr/local/bin/mc
 install -m 755 "$DIR_SCRIPT/backup.sh" /usr/local/bin/mc-backup
 echo "0 5 * * * root /usr/local/bin/mc-backup >> /var/log/mc-backup.log 2>&1" > /etc/cron.d/minecraft-backup
-chmod 644 /etc/cron.d/minecraft-backup
+# Celulares e consoles atualizam o Bedrock sozinhos, então o Geyser precisa acompanhar: atualiza toda segunda às 05:30
+echo "30 5 * * 1 root /usr/local/bin/mc-atualizar-plugins >> /var/log/mc-plugins.log 2>&1" > /etc/cron.d/minecraft-plugins
+chmod 644 /etc/cron.d/minecraft-backup /etc/cron.d/minecraft-plugins
 
 echo "==> Ligando o servidor"
 systemctl restart minecraft
@@ -155,11 +169,14 @@ cat <<EOF
 Pronto! Paper $VERSAO instalado em $SERVIDOR com $MEMORIA de RAM.
 O primeiro início gera o mundo e leva 1 a 3 minutos.
 
-  Endereço para os amigos: $IP:$PORTA  (ou só $IP se a porta for 25565)
+  Bedrock (celular/PC/console): servidor $IP  porta $PORTA_BEDROCK
+  Java:                         $IP:$PORTA
   Ver o console:           mc console   (para sair sem desligar: Ctrl+B e depois D)
-  Liberar um amigo:        mc cmd "whitelist add NomeDoAmigo"
+  Liberar amigo Bedrock:   mc cmd "fwhitelist add GamertagDoAmigo"
+  Liberar amigo Java:      mc cmd "whitelist add NomeDoAmigo"
+  Atualizar Geyser agora:  mc atualizar   (automático toda segunda às 05:30)
   Status / logs:           mc status   |   mc logs
   Backup agora:            sudo mc-backup   (automático todo dia às 05:00)
 
-Lembre de liberar a porta $PORTA também na Security List do painel da Oracle.
+Lembre de liberar também na Security List do painel da Oracle: $PORTA_BEDROCK UDP (Bedrock) e $PORTA TCP (Java).
 EOF
