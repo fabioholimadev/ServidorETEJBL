@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Atalhos para administrar o servidor de Minecraft instalado por instalar-servidor.sh
+set -euo pipefail
+USUARIO="minecraft"
+tm() { sudo -u "$USUARIO" tmux "$@"; }
+
+case "${1:-}" in
+  console)  tm attach -t minecraft ;;
+  cmd)      shift; tm send-keys -t minecraft "$*" Enter; echo "Enviado: $*" ;;
+  status)   systemctl status minecraft --no-pager ;;
+  logs)     tail -n "${2:-50}" -f /opt/minecraft/servidor/logs/latest.log ;;
+  start)    sudo systemctl start minecraft ;;
+  stop)     sudo systemctl stop minecraft ;;
+  restart)  sudo systemctl restart minecraft ;;
+  backup)   sudo /usr/local/bin/mc-backup ;;
+  *)
+    cat <<EOF
+Uso: mc <comando>
+  console        abre o console do servidor (sair: Ctrl+B e depois D)
+  cmd "texto"    envia um comando ao servidor, ex: mc cmd "op Fulano"
+  status         mostra se o servidor está rodando
+  logs [linhas]  acompanha o log (sair: Ctrl+C)
+  start | stop | restart
+  backup         faz um backup agora
+EOF
+    ;;
+esac
