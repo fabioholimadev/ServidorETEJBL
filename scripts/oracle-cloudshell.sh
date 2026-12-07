@@ -8,15 +8,16 @@
 set -euo pipefail
 
 NOME="minecraft"
-OCPUS=2
-MEMORIA_GB=12
+OCPUS="${OCPUS:-2}"
+MEMORIA_GB="${MEMORIA_GB:-12}"
 DISCO_GB=100
 SHAPE="VM.Standard.A1.Flex"
 PORTA_BEDROCK=19132
 CHAVE="$HOME/.ssh/minecraft"
 REPO="https://github.com/fabioholimadev/ServidorETEJBL.git"
 BRANCH="${BRANCH:-claude/project-thread-olvb8t}"
-TENTATIVAS="${TENTATIVAS:-60}"   # tentativas de criar a máquina se faltar capacidade (1 por minuto)
+TENTATIVAS="${TENTATIVAS:-40}"   # tentativas de criar a máquina se faltar capacidade
+INTERVALO="${INTERVALO:-90}"     # segundos entre tentativas
 
 passo() { echo; echo "==> $*"; }
 falha() { echo; echo "ERRO: $*" >&2; exit 1; }
@@ -89,7 +90,7 @@ else
 
   mapfile -t ADS < <(o iam availability-domain list --compartment-id "$C" --query 'data[].name' | jq -r '.[]')
 
-  passo "Criando a máquina ($OCPUS OCPUs, $MEMORIA_GB GB, disco $DISCO_GB GB). Se faltar capacidade, tento de novo a cada minuto"
+  passo "Criando a máquina ($OCPUS OCPUs, $MEMORIA_GB GB, disco $DISCO_GB GB). Se faltar capacidade, tento de novo a cada $INTERVALO segundos"
   for ((t = 1; t <= TENTATIVAS; t++)); do
     for AD in "${ADS[@]}"; do
       set +e
@@ -102,13 +103,16 @@ else
       set -e
       if [[ $RC -eq 0 ]]; then INST="$(echo "$SAIDA" | grep -o 'ocid1.instance[^" ]*' | head -1)"; break 2; fi
       if echo "$SAIDA" | grep -qi "capacity"; then
-        echo "    tentativa $t/$TENTATIVAS em $AD: sem capacidade agora"
+        echo "    $(date +%H:%M) tentativa $t/$TENTATIVAS em $AD: sem capacidade agora"
+      elif echo "$SAIDA" | grep -qi "TooManyRequests"; then
+        echo "    $(date +%H:%M) a Oracle pediu para ir mais devagar, esperando 5 minutos"
+        sleep 300
       else
         echo "$SAIDA" >&2
         falha "A Oracle recusou a criação da máquina (veja a mensagem acima)."
       fi
     done
-    sleep 60
+    sleep "$INTERVALO"
   done
   [[ -n "$INST" ]] || falha "A Oracle ficou sem capacidade durante todas as tentativas. Rode o mesmo comando mais tarde (de madrugada costuma ter vaga)."
 fi
@@ -144,10 +148,11 @@ for i in $(seq 1 40); do
   [[ $i -eq 40 ]] && falha "Não consegui entrar na máquina por SSH. Se ela foi criada pelo painel com outra chave, use a mesma chave aqui."
 done
 
+HEAP_GB=$(( MEMORIA_GB * 2 / 3 ))   # 2/3 da RAM para o Minecraft, o resto para o Ubuntu
 passo "Instalando o servidor na máquina (leva uns 5 minutos)"
 "${SSH[@]}" -t "sudo apt-get update -y >/dev/null && sudo apt-get install -y git >/dev/null && \
   rm -rf ServidorETEJBL && git clone -q -b $BRANCH $REPO && cd ServidorETEJBL && \
-  sudo bash scripts/instalar-servidor.sh"
+  sudo MEMORIA=${HEAP_GB}G bash scripts/instalar-servidor.sh"
 
 cat <<EOF
 
